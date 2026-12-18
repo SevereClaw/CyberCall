@@ -20,6 +20,9 @@ export interface OverlayData {
     style?: string;
     /** предпросмотр в настройках: без скриптов, собеседник «говорит» */
     demo?: boolean;
+    /** фоновое видео панели (адрес на локальном сервере) и его яркость 0…1 */
+    bgVideo?: string;
+    bgOpacity?: number;
     /** масштаб, 1 = 100% */
     scale: number;
     /** показывать строку субтитров и подключить распознавание речи (только для разговора) */
@@ -642,6 +645,9 @@ export function buildOverlayHtml(d: OverlayData) {
     const layout = normLayout(d.layout);
     const clean = d.style === "clean";
     const demo = !!d.demo;
+    let bgOrigin = "";
+    try { if (d.bgVideo) bgOrigin = new URL(d.bgVideo).origin; } catch { }
+    const bg = bgOrigin && /^http:\/\/127\.0\.0\.1:\d+$/.test(bgOrigin) ? `<video class="bgv" src="${esc(d.bgVideo!)}" muted loop autoplay playsinline disablepictureinpicture></video><div class="bgv-shade"></div>` : "";
     const t = resolveTheme(d.theme, d.accent);
     const me = d.view === "me" && d.me ? d.me : null;
     const avatarHtml = (url: string) => `<div class="ava-box"><div class="ava">
@@ -658,12 +664,13 @@ export function buildOverlayHtml(d: OverlayData) {
 
     return `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; media-src blob: data:; style-src 'unsafe-inline'; ${d.subs
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; media-src blob: data:${bg ? " " + bgOrigin : ""}; style-src 'unsafe-inline'; ${d.subs
             ? "script-src 'unsafe-inline' 'self' blob: 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data:"
             : "script-src 'unsafe-inline'"}">
 <title>cybercall</title>
 <style>
 :root{
+  --bgo:${Math.min(1, Math.max(0.05, Number(d.bgOpacity) || 0.45))};
   --y:${t.accent}; --c:${t.second}; --r:${t.danger}; --bg:rgba(8,10,14,.93);
   --y-rgb:${rgbTriplet(t.accent)}; --c-rgb:${rgbTriplet(t.second)}; --r-rgb:${rgbTriplet(t.danger)}; --on-y:${onColor(t.accent)}; --on-r:${onColor(t.danger)};
   --ca:26px; --cb:22px;
@@ -704,6 +711,16 @@ body.dragging .panel,body.dragging button{cursor:grabbing}
 
 .content{position:absolute;inset:0;display:flex;gap:18px;padding:20px 22px 18px 22px;
   animation:content .5s ease-out .28s both}
+
+/* ---------- фоновое видео: под содержимым, над тёмной подложкой ---------- */
+.panel::before{z-index:2}
+.bgv{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:var(--bgo)}
+.bgv-shade{position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(90deg,rgba(8,10,14,0) 0%,rgba(8,10,14,.3) 35%,rgba(8,10,14,.55) 100%)}
+.big .bgv-shade{background:linear-gradient(180deg,rgba(8,10,14,.05) 0%,rgba(8,10,14,.3) 45%,rgba(8,10,14,.8) 70%)}
+.has-bg .name,.has-bg .sub,.has-bg .label{text-shadow:0 1px 3px rgba(0,0,0,.9),0 0 12px rgba(0,0,0,.6)}
+.has-bg .panel::after{z-index:1}
+.wrap.gone .bgv{opacity:calc(var(--bgo) * .4)}
 
 /* ---------- аватар ---------- */
 .ava-box{position:relative;flex:none}
@@ -998,8 +1015,9 @@ ${me ? `<div class="col">
 </div>
 ${d.subs ? `<div class="subs${demo ? " on" : ""}" id="mine"><div><span class="who">${demo ? esc(me.name) : ""}</span><span class="txt">${demo ? "Да, всё отлично слышно" : ""}</span></div></div>` : ""}
 </div>` : `<div class="col">
-<div class="wrap${demo && talk ? " speaking" : ""}" id="wOther">
+<div class="wrap${demo && talk ? " speaking" : ""}${bg ? " has-bg" : ""}" id="wOther">
   <div class="panel">
+    ${bg}
     <div class="corner"></div>
     <div class="tag">${out ? "HOLO // DIAL" : talk ? "HOLO // LIVE" : "HOLO // LINK"}</div>
     <div class="sweep"></div>
