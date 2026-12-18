@@ -66,7 +66,7 @@ async function copyJournal() {
     const s = settings.store;
     const head = [
         "CyberCall " + await Native.getVersion().catch(() => "?"),
-        `настройки: субтитры=${s.captions}/${s.captionLang}/${s.captionQuality} исходящий=${s.showOutgoing} разговор=${s.showInCall} рингтонИсх=${s.ringtoneOutgoing} глушить=${s.muteDiscordRing} громкость=${s.ringtoneVolume}`,
+        `фон: ${s.bgVideo ? s.bgWhere + "/" + s.bgOpacity + "%" : "нет"} настройки: субтитры=${s.captions}/${s.captionLang}/${s.captionQuality} исходящий=${s.showOutgoing} разговор=${s.showInCall} рингтонИсх=${s.ringtoneOutgoing} глушить=${s.muteDiscordRing} громкость=${s.ringtoneVolume}`,
         ringMuterReport(),
         `события речи от Discord: ${speakEvents}, сейчас говорят: ${speakers.size}`
     ];
@@ -111,7 +111,7 @@ const MODE_LABEL: Record<Mode, string> = { in: "Входящий", out: "Исх�
 
 /** Живой предпросмотр панели в настройках: та же разметка, что у оверлея, только без скриптов. */
 function Preview() {
-    const s = settings.use(["theme", "accent", "layout", "style", "acceptKey", "declineKey", "captions", "ownCaptions"]);
+    const s = settings.use(["theme", "accent", "layout", "style", "acceptKey", "declineKey", "captions", "ownCaptions", "bgVideo"]);
     const [mode, setMode] = useState<Mode>("in");
     const [width, setWidth] = useState(0);
     const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -182,6 +182,7 @@ function Preview() {
             </div>
             <div style={{ color: "var(--text-muted)", fontSize: 12, marginTop: 6 }}>
                 Так панель выглядит с текущими настройками{mine ? ": справа или снизу — твоё окно" : ""}.
+                {s.bgVideo ? " Фоновое видео здесь не показывается — его видно в настоящем тесте." : ""}
                 {" "}Перетаскивать окна и менять размер (Ctrl + колесо мыши) можно прямо во время звонка.
             </div>
         </div>
@@ -231,6 +232,26 @@ const settings = definePluginSettings({
         markers: [50, 75, 100, 125, 150, 200],
         default: 100,
         stickToMarkers: false
+    },
+    bgVideo: {
+        type: OptionType.STRING,
+        description: "Фоновое видео панели: полный путь к файлу webm или mp4 (без звука, по кругу). Пусто — без видео",
+        default: ""
+    },
+    bgOpacity: {
+        type: OptionType.SLIDER,
+        description: "Яркость фонового видео, %",
+        markers: [10, 25, 50, 75, 100],
+        default: 60,
+        stickToMarkers: false
+    },
+    bgWhere: {
+        type: OptionType.SELECT,
+        description: "Где показывать фоновое видео",
+        options: [
+            { label: "На входящем и исходящем вызове", value: "ring", default: true },
+            { label: "Везде, и весь разговор (больше нагружает видеокарту)", value: "all" }
+        ]
     },
     position: {
         type: OptionType.SELECT,
@@ -470,7 +491,10 @@ function show(channelId: string, mode: Mode, info: { name: string; sub: string; 
         captionQuality: s.captionQuality as string,
         ringtonePath: s.ringtonePath,
         ringtoneVolume: s.ringtoneVolume,
-        ringtoneOutgoing: s.ringtoneOutgoing
+        ringtoneOutgoing: s.ringtoneOutgoing,
+        bgVideo: s.bgVideo,
+        bgOpacity: s.bgOpacity,
+        bgWhere: s.bgWhere as string
     }).catch(e => log("ошибка показа панели: " + String(e?.message ?? e)));
 }
 

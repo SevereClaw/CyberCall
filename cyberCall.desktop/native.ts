@@ -11,6 +11,7 @@ import { extname, join } from "path";
 
 import defaultRingtone from "file://ringtone.mp3?base64";
 
+import { bgVideoUrl, stopBgVideo } from "./bgVideo";
 import { buildOverlayHtml, clampScale, CLOSE_MS, Layout, normLayout, overlaySize } from "./overlay";
 import { prepareStt, prepareWhisper, startSttServer, STT_PARTITION, sttLangs, SttServer, sttSession } from "./stt";
 import { RELEASE_URL, runUpdate } from "./updater";
@@ -62,6 +63,10 @@ export interface ShowOptions {
     ringtoneVolume: number;
     /** играть рингтон и на исходящем вызове */
     ringtoneOutgoing: boolean;
+    /** фоновое видео: путь к файлу, яркость в процентах и где показывать (ring — только вызовы, all — и разговор) */
+    bgVideo: string;
+    bgOpacity: number;
+    bgWhere: string;
 }
 
 type Action = "accept" | "decline" | "dismiss" | "mic" | "deaf";
@@ -281,10 +286,24 @@ async function openCall(o: ShowOptions) {
         }
     });
 
+    // Фоновое видео: в разговоре — только если так выбрано (панель висит весь звонок и грузит видеокарту)
+    let bgVideo: string | undefined;
+    if (o.bgVideo?.trim() && (o.mode !== "talk" || o.bgWhere === "all")) {
+        try {
+            bgVideo = (await bgVideoUrl(o.bgVideo)).url;
+        } catch (err) {
+            log("фоновое видео не показано: " + String((err as Error)?.message ?? err));
+        }
+    } else {
+        stopBgVideo();
+    }
+    if (w.isDestroyed()) return;
+
     const html = buildOverlayHtml({
         name: o.name, sub: o.sub, avatar: o.avatar, mode: o.mode, startedAt: o.startedAt,
         acceptKey: o.acceptKey, declineKey: o.declineKey,
-        layout, style: o.style, scale, theme: o.theme, accent: o.accent, subs, own: mine
+        layout, style: o.style, scale, theme: o.theme, accent: o.accent, subs, own: mine,
+        bgVideo, bgOpacity: o.bgOpacity / 100
     });
 
     // Для субтитров странице нужен «настоящий» адрес: с data:-страницы нельзя слушать звук и грузить модель
@@ -399,6 +418,8 @@ export function hideCall(_: IpcMainInvokeEvent, kind: Action | "missed" = "misse
         w.webContents.executeJavaScript(`cyberClose(${JSON.stringify(kind)})`).catch(() => { });
         setTimeout(() => destroy(w), CLOSE_MS + 60);
     }
+    // сервер фонового видео не нужен, если новая панель за это время не открылась
+    setTimeout(() => { if (!win) stopBgVideo(); }, CLOSE_MS + 120);
 }
 
 /** Точные субтитры: докачивает Whisper (в первый раз ~280 МБ) и включает его в окне, пока Vosk уже работает. */
