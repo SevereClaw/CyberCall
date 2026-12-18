@@ -11,7 +11,7 @@ import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { CallStore, ChannelStore, IconUtils, RestAPI, SelectedChannelStore, UserStore, useEffect, useState, MediaEngineStore, VoiceStateStore } from "@webpack/common";
 
-import { THEMES } from "./overlay";
+import { buildOverlayHtml, CLOSE_MS, normLayout, overlaySize, THEMES } from "./overlay";
 import { installRingMuter, ringMuterReport, setRingMuted, uninstallRingMuter } from "./muteRing";
 
 const Native = VencordNative.pluginHelpers.CyberCall as PluginNative<typeof import("./native")>;
@@ -44,6 +44,7 @@ let voiceJoinedAt = 0;
 const OUTGOING_GRACE = 1500;
 let speakTestTimer: ReturnType<typeof setInterval> | undefined;
 let testMuted = false;
+let testDeaf = false;
 /** звонки, на которые уже ответили — чтобы оверлей не всплыл повторно, пока Discord обновляет состояние */
 const handled = new Set<string>();
 let testTimer: ReturnType<typeof setTimeout> | undefined;
@@ -106,16 +107,91 @@ function AccentPicker() {
     );
 }
 
+const MODE_LABEL: Record<Mode, string> = { in: "Входящий", out: "Исходящий", talk: "Разговор" };
+
+/** Живой предпросмотр панели в настройках: та же разметка, что у оверлея, только без скриптов. */
+function Preview() {
+    const s = settings.use(["theme", "accent", "layout", "style", "acceptKey", "declineKey"]);
+    const [mode, setMode] = useState<Mode>("in");
+    const me = UserStore.getCurrentUser();
+    const layout = normLayout(s.layout as string);
+    const html = buildOverlayHtml({
+        name: (me as any)?.globalName || me?.username || "Jackie",
+        sub: me ? "@" + me.username : "@jackie",
+        avatar: me ? absolute(IconUtils.getUserAvatarURL(me, true, 256)) : FALLBACK_AVATAR,
+        mode, acceptKey: s.acceptKey, declineKey: s.declineKey, layout, scale: 1,
+        style: s.style as string, theme: s.theme as string, accent: s.accent as string, demo: true
+    }).replace(/<script>[\s\S]*?<\/script>/g, "");
+    const size = overlaySize(layout, 1, false);
+    return (
+        <div style={{ marginBottom: 8 }}>
+            <div style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+                {(Object.keys(MODE_LABEL) as Mode[]).map(m => (
+                    <Button key={m} variant={m === mode ? "primary" : "secondary"} onClick={() => setMode(m)}>{MODE_LABEL[m]}</Button>
+                ))}
+            </div>
+            <div style={{
+                overflowX: "auto", borderRadius: 8, padding: 6,
+                background: "repeating-conic-gradient(#2b3035 0% 25%, #24282c 0% 50%) 0 0 / 20px 20px"
+            }}>
+                <iframe
+                    key={mode + layout + s.style}
+                    sandbox=""
+                    srcDoc={html}
+                    title="CyberCall"
+                    style={{ display: "block", border: 0, width: size.width, height: size.height, maxWidth: "none", background: "transparent" }}
+                />
+            </div>
+            <div style={{ color: "var(--text-muted)", fontSize: 12, marginTop: 6 }}>
+                Так панель выглядит с текущими настройками. Настоящее окно можно открыть кнопками «Тест» внизу.
+            </div>
+        </div>
+    );
+}
+
 const settings = definePluginSettings({
-    acceptKey: {
-        type: OptionType.STRING,
-        description: "Клавиша «Принять» (работает только пока идёт звонок). Примеры: F7, Alt+A, Ctrl+Shift+Y",
-        default: "F7"
+    preview: {
+        type: OptionType.COMPONENT,
+        description: "Предпросмотр",
+        component: Preview
     },
-    declineKey: {
-        type: OptionType.STRING,
-        description: "Клавиша «Отклонить» (работает только пока идёт звонок)",
-        default: "F8"
+    style: {
+        type: OptionType.SELECT,
+        description: "Стиль панели",
+        options: [
+            { label: "Кибер: глитч, сканлайны, скошенные углы", value: "cyber", default: true },
+            { label: "Чистый: скруглённые углы, без глитча", value: "clean" }
+        ]
+    },
+    layout: {
+        type: OptionType.SELECT,
+        description: "Вид панели",
+        options: [
+            { label: "Обычная", value: "compact", default: true },
+            { label: "Крупная, с большой аватаркой", value: "big" },
+            { label: "Полоска: тонкая, в одну строку", value: "strip" }
+        ]
+    },
+    theme: {
+        type: OptionType.SELECT,
+        description: "Цвета",
+        options: [
+            ...Object.entries(THEMES).map(([value, t], i) => ({ label: t.label, value, default: i === 0 })),
+            { label: "Свой акцентный цвет", value: "custom" }
+        ]
+    },
+    accent: {
+        type: OptionType.COMPONENT,
+        description: "Свой акцентный цвет",
+        default: "#fcee0a",
+        component: AccentPicker
+    },
+    scale: {
+        type: OptionType.SLIDER,
+        description: "Размер панели, %. Проще менять прямо на панели: Ctrl + колесо мыши (у каждого окна свой размер)",
+        markers: [50, 75, 100, 125, 150, 200],
+        default: 100,
+        stickToMarkers: false
     },
     position: {
         type: OptionType.SELECT,
@@ -140,40 +216,30 @@ const settings = definePluginSettings({
             { label: "Монитор 4", value: "4" }
         ]
     },
-    theme: {
-        type: OptionType.SELECT,
-        description: "Цвета",
-        options: [
-            ...Object.entries(THEMES).map(([value, t], i) => ({ label: t.label, value, default: i === 0 })),
-            { label: "Свой акцентный цвет", value: "custom" }
-        ]
+    acceptKey: {
+        type: OptionType.STRING,
+        description: "Клавиша «Принять» (работает только пока идёт звонок). Примеры: F7, Alt+A, Ctrl+Shift+Y",
+        default: "F7"
     },
-    accent: {
-        type: OptionType.COMPONENT,
-        description: "Свой акцентный цвет",
-        default: "#fcee0a",
-        component: AccentPicker
+    declineKey: {
+        type: OptionType.STRING,
+        description: "Клавиша «Отклонить» (работает только пока идёт звонок)",
+        default: "F8"
     },
-    posX: { type: OptionType.NUMBER, description: "X панели", default: 0, hidden: true },
-    posY: { type: OptionType.NUMBER, description: "Y панели", default: 0, hidden: true },
-    meScale: { type: OptionType.NUMBER, description: "Размер моего окна, %", default: 0, hidden: true },
-    meCustom: { type: OptionType.BOOLEAN, description: "Моё окно перетаскивали", default: false, hidden: true },
-    mePosX: { type: OptionType.NUMBER, description: "X моего окна", default: 0, hidden: true },
-    mePosY: { type: OptionType.NUMBER, description: "Y моего окна", default: 0, hidden: true },
-    layout: {
-        type: OptionType.SELECT,
-        description: "Вид панели",
-        options: [
-            { label: "Обычная", value: "compact", default: true },
-            { label: "Крупная, с большой аватаркой", value: "big" }
-        ]
+    showOutgoing: {
+        type: OptionType.BOOLEAN,
+        description: "Показывать панель исходящего вызова, когда звонишь ты (сброс — клавишей «Отклонить»)",
+        default: true
     },
-    scale: {
-        type: OptionType.SLIDER,
-        description: "Размер панели, %. Проще менять прямо на панели: Ctrl + колесо мыши (у каждого окна свой размер)",
-        markers: [50, 75, 100, 125, 150, 200],
-        default: 100,
-        stickToMarkers: false
+    showInCall: {
+        type: OptionType.BOOLEAN,
+        description: "Показывать панель разговора после ответа: аватарка оживает, когда собеседник говорит",
+        default: true
+    },
+    ownCaptions: {
+        type: OptionType.BOOLEAN,
+        description: "Моё окно: во время разговора рядом с панелью собеседника такая же панель с моим ником и аватаркой. Оживает, когда говорю я; с включёнными субтитрами показывает и мою речь",
+        default: true
     },
     ringtonePath: {
         type: OptionType.STRING,
@@ -197,24 +263,9 @@ const settings = definePluginSettings({
         description: "Глушить стандартную мелодию звонка и гудки Discord, пока играет свой рингтон",
         default: true
     },
-    showOutgoing: {
-        type: OptionType.BOOLEAN,
-        description: "Показывать панель исходящего вызова, когда звонишь ты (сброс — клавишей «Отклонить»)",
-        default: true
-    },
-    showInCall: {
-        type: OptionType.BOOLEAN,
-        description: "Показывать панель разговора после ответа: аватарка оживает, когда собеседник говорит",
-        default: true
-    },
     captions: {
         type: OptionType.BOOLEAN,
         description: "Субтитры: текст речи собеседника под панелью разговора. Распознаётся на компьютере, звук никуда не отправляется. При первом звонке скачает около 45 МБ, во время звонка занимает около 400 МБ памяти",
-        default: true
-    },
-    ownCaptions: {
-        type: OptionType.BOOLEAN,
-        description: "Моё окно: во время разговора рядом с панелью собеседника такая же панель с моим ником и аватаркой. Оживает, когда говорю я; с включёнными субтитрами показывает и мою речь",
         default: true
     },
     captionQuality: {
@@ -255,7 +306,13 @@ const settings = definePluginSettings({
                 <VersionLine />
             </div>
         )
-    }
+    },
+    posX: { type: OptionType.NUMBER, description: "X панели", default: 0, hidden: true },
+    posY: { type: OptionType.NUMBER, description: "Y панели", default: 0, hidden: true },
+    meScale: { type: OptionType.NUMBER, description: "Размер моего окна, %", default: 0, hidden: true },
+    meCustom: { type: OptionType.BOOLEAN, description: "Моё окно перетаскивали", default: false, hidden: true },
+    mePosX: { type: OptionType.NUMBER, description: "X моего окна", default: 0, hidden: true },
+    mePosY: { type: OptionType.NUMBER, description: "Y моего окна", default: 0, hidden: true }
 });
 
 function absolute(url: string | undefined | null) {
@@ -292,6 +349,14 @@ function describe(channelId: string) {
     };
 }
 
+const isSelfDeaf = () => {
+    try {
+        return Boolean(MediaEngineStore.isSelfDeaf());
+    } catch {
+        return false;
+    }
+};
+
 const isSelfMuted = () => {
     try {
         return Boolean(MediaEngineStore.isSelfMute() || MediaEngineStore.isSelfDeaf());
@@ -324,6 +389,7 @@ function selfInfo() {
         selfSub: me ? "@" + me.username : "",
         selfAvatar: me ? absolute(IconUtils.getUserAvatarURL(me, true, 256)) : FALLBACK_AVATAR,
         selfMuted: isSelfMuted(),
+        selfDeaf: isSelfDeaf(),
         outputLabel: outputDeviceName(),
         micLabel
     };
@@ -348,7 +414,8 @@ function show(channelId: string, mode: Mode, info: { name: string; sub: string; 
         position: s.position as any,
         posX: s.posX,
         posY: s.posY,
-        layout: s.layout as any,
+        layout: normLayout(s.layout as string),
+        style: s.style as string,
         scale: s.scale,
         theme: s.theme as string,
         accent: s.accent as string,
@@ -392,7 +459,7 @@ function showTest(mode: Mode) {
     if (mode === "talk") {
         // имитируем речь, чтобы было видно, как оживает аватарка
         let on = false;
-        testMuted = false;
+        testMuted = testDeaf = false;
         // собеседник и я «говорим» по очереди
         speakTestTimer = setInterval(() => {
             on = !on;
@@ -506,7 +573,7 @@ function sync() {
         if (shownChannelId !== next) show(next, "in", describe(next));
     } else if (!shownChannelId && (outgoing || talk)) {
         // даём старой панели доиграть анимацию закрытия
-        if (Date.now() - lastHideAt < 520) return void setTimeout(sync, 540);
+        if (Date.now() - lastHideAt < CLOSE_MS + 100) return void setTimeout(sync, CLOSE_MS + 120);
         if (outgoing) show(outgoing, "out", describe(outgoing));
         else if (talk) {
             show(talk, "talk", describe(talk));
@@ -586,7 +653,7 @@ function onSpeaking(e: any) {
 function onSelfMute() {
     // состояние в Discord меняется чуть позже самого события
     setTimeout(() => {
-        if (shownMode === "talk" && shownChannelId) Native.setSelfMuted(isSelfMuted());
+        if (shownMode === "talk" && shownChannelId) Native.setSelfMuted(isSelfMuted(), isSelfDeaf());
     }, 80);
 }
 
@@ -664,18 +731,24 @@ export default definePlugin({
     },
 
     /** Вызывается из главного процесса: нажата кнопка или горячая клавиша. */
-    onOverlayAction(action: "accept" | "decline" | "dismiss" | "mic") {
+    onOverlayAction(action: "accept" | "decline" | "dismiss" | "mic" | "deaf") {
         const id = shownChannelId;
         const mode = shownMode;
         if (!id) return;
 
-        // кнопка микрофона в моём окне: панель остаётся на месте
-        if (action === "mic") {
-            if (id === TEST_ID) return void Native.setSelfMuted(testMuted = !testMuted);
+        // кнопки микрофона и звука: панель остаётся на месте
+        if (action === "mic" || action === "deaf") {
+            if (id === TEST_ID) {
+                if (action === "mic") testMuted = testDeaf ? false : !testMuted;
+                if (action === "mic" && testDeaf) testDeaf = false;
+                else if (action === "deaf") testDeaf = !testDeaf;
+                return void Native.setSelfMuted(testMuted || testDeaf, testDeaf);
+            }
             try {
-                MuteActions.toggleSelfMute();
+                if (action === "mic") MuteActions.toggleSelfMute();
+                else MuteActions.toggleSelfDeaf();
             } catch (e) {
-                log("не удалось переключить микрофон: " + String(e));
+                log(`не удалось переключить ${action === "mic" ? "микрофон" : "звук"}: ` + String(e));
             }
             return;
         }

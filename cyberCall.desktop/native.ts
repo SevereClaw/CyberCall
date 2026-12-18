@@ -11,7 +11,7 @@ import { extname, join } from "path";
 
 import defaultRingtone from "file://ringtone.mp3?base64";
 
-import { buildOverlayHtml, clampScale, CLOSE_MS, overlaySize } from "./overlay";
+import { buildOverlayHtml, clampScale, CLOSE_MS, Layout, normLayout, overlaySize } from "./overlay";
 import { prepareStt, prepareWhisper, startSttServer, STT_PARTITION, sttLangs, SttServer, sttSession } from "./stt";
 import { RELEASE_URL, runUpdate } from "./updater";
 
@@ -27,7 +27,9 @@ export interface ShowOptions {
     /** сохранённое место панели, если её перетаскивали */
     posX?: number;
     posY?: number;
-    layout: "compact" | "big";
+    layout: Layout;
+    /** стиль панели: cyber или clean */
+    style: string;
     /** масштаб в процентах */
     scale: number;
     theme: string;
@@ -43,6 +45,8 @@ export interface ShowOptions {
     selfSub: string;
     selfAvatar: string;
     selfMuted: boolean;
+    /** звук Discord выключен (deafen) */
+    selfDeaf: boolean;
     /** название микрофона, выбранного в Discord */
     micLabel: string;
     /** устройство вывода звука Discord */
@@ -60,7 +64,7 @@ export interface ShowOptions {
     ringtoneOutgoing: boolean;
 }
 
-type Action = "accept" | "decline" | "dismiss" | "mic";
+type Action = "accept" | "decline" | "dismiss" | "mic" | "deaf";
 
 const MAX_RINGTONE_BYTES = 15 * 1024 * 1024;
 const MIME: Record<string, string> = {
@@ -74,7 +78,7 @@ type Which = "call" | "me";
 let win: BrowserWindow | null = null;
 let meWin: BrowserWindow | null = null;
 /** что нужно знать об окне, чтобы менять его размер колесом мыши */
-const info = new WeakMap<BrowserWindow, { which: Which; layout: "compact" | "big"; subs: boolean; scale: number; }>();
+const info = new WeakMap<BrowserWindow, { which: Which; layout: Layout; subs: boolean; scale: number; }>();
 let owner: WebContents | null = null;
 let keys: string[] = [];
 
@@ -209,7 +213,7 @@ function createWindow(bounds: { x: number; y: number; width: number; height: num
             } catch { }
             return;
         }
-        const m = /^cybercall:(accept|decline|dismiss|mic|dragstart|dragend|zoom):(in|out)?/.exec(title);
+        const m = /^cybercall:(accept|decline|dismiss|mic|deaf|dragstart|dragend|zoom):(in|out)?/.exec(title);
         if (!m) return;
         if (m[1] === "dragstart") startDrag(w);
         else if (m[1] === "dragend") stopDrag(true);
@@ -257,7 +261,7 @@ async function openCall(o: ShowOptions) {
     const subs = o.mode === "talk" && !!o.subtitles;
     if (subs) sttSession();
     const mine = o.mode === "talk" && !!o.ownCaptions;
-    const layout = o.layout === "big" ? "big" : "compact";
+    const layout = normLayout(o.layout);
     const scale = clampScale(o.scale / 100);
     const { width, height } = overlaySize(layout, scale, subs);
     const area = pickDisplay(o.monitor).workArea;
@@ -280,7 +284,7 @@ async function openCall(o: ShowOptions) {
     const html = buildOverlayHtml({
         name: o.name, sub: o.sub, avatar: o.avatar, mode: o.mode, startedAt: o.startedAt,
         acceptKey: o.acceptKey, declineKey: o.declineKey,
-        layout, scale, theme: o.theme, accent: o.accent, subs, own: mine
+        layout, style: o.style, scale, theme: o.theme, accent: o.accent, subs, own: mine
     });
 
     // Для субтитров странице нужен «настоящий» адрес: с data:-страницы нельзя слушать звук и грузить модель
@@ -321,8 +325,10 @@ async function openCall(o: ShowOptions) {
     // В разговоре клавиши не перехватываем: панель висит весь звонок, а клавиша нужна игре
     if (o.mode !== "talk") grabKey(o.declineKey, "decline");
 
+    // кнопки микрофона и звука на панели разговора показывают текущее состояние
+    if (o.mode === "talk" && (o.selfMuted || o.selfDeaf))
+        w.webContents.executeJavaScript(`cyberSelfMuted(${!!o.selfMuted},${!!o.selfDeaf})`).catch(() => { });
     if (mine) {
-        if (o.selfMuted) w.webContents.executeJavaScript("cyberSelfMuted(true)").catch(() => { });
         await openMe(o, w, layout, subs).catch(err => log("моё окно не открылось: " + String((err as Error)?.message ?? err)));
         if (w.isDestroyed()) return;
     }
@@ -352,7 +358,7 @@ async function openCall(o: ShowOptions) {
 }
 
 /** Моё окно: отдельная панель с моим ником и аватаркой, её можно двигать и масштабировать независимо. */
-async function openMe(o: ShowOptions, call: BrowserWindow, layout: "compact" | "big", subs: boolean) {
+async function openMe(o: ShowOptions, call: BrowserWindow, layout: Layout, subs: boolean) {
     const scale = clampScale((o.meScale || o.scale) / 100);
     const { width, height } = overlaySize(layout, scale, subs);
 
@@ -374,12 +380,12 @@ async function openMe(o: ShowOptions, call: BrowserWindow, layout: "compact" | "
 
     const html = buildOverlayHtml({
         view: "me", name: "", sub: "", avatar: "", mode: "talk",
-        acceptKey: "", declineKey: "", layout, scale, theme: o.theme, accent: o.accent, subs,
+        acceptKey: "", declineKey: "", layout, style: o.style, scale, theme: o.theme, accent: o.accent, subs,
         me: { name: o.selfName, sub: o.selfSub, avatar: o.selfAvatar }
     });
     await w.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
     if (w.isDestroyed()) return;
-    if (o.selfMuted) w.webContents.executeJavaScript("cyberSelfMuted(true)").catch(() => { });
+    if (o.selfMuted || o.selfDeaf) w.webContents.executeJavaScript(`cyberSelfMuted(${!!o.selfMuted},${!!o.selfDeaf})`).catch(() => { });
     w.showInactive();
 }
 
@@ -457,9 +463,9 @@ export function setSelfSpeaking(_: IpcMainInvokeEvent, speaking: boolean) {
     runBoth(`window.cyberSelfSpeak&&cyberSelfSpeak(${speaking ? "true" : "false"})`);
 }
 
-/** Я выключил или включил микрофон. */
-export function setSelfMuted(_: IpcMainInvokeEvent, muted: boolean) {
-    runBoth(`window.cyberSelfMuted&&cyberSelfMuted(${muted ? "true" : "false"})`);
+/** Я выключил или включил микрофон или звук. */
+export function setSelfMuted(_: IpcMainInvokeEvent, muted: boolean, deaf = false) {
+    runBoth(`window.cyberSelfMuted&&cyberSelfMuted(${muted ? "true" : "false"},${deaf ? "true" : "false"})`);
 }
 
 /** Собеседник вышел из звонка (панель становится серой) или вернулся. */

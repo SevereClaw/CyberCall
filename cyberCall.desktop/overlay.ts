@@ -14,8 +14,12 @@ export interface OverlayData {
     startedAt?: number;
     acceptKey: string;
     declineKey: string;
-    /** compact — горизонтальная панель, big — карточка с большой аватаркой */
-    layout: "compact" | "big";
+    /** compact — горизонтальная панель, big — карточка с большой аватаркой, strip — тонкая полоска */
+    layout: Layout;
+    /** cyber — глитч и скошенные углы, clean — спокойный скруглённый стиль */
+    style?: string;
+    /** предпросмотр в настройках: без скриптов, собеседник «говорит» */
+    demo?: boolean;
     /** масштаб, 1 = 100% */
     scale: number;
     /** показывать строку субтитров и подключить распознавание речи (только для разговора) */
@@ -30,6 +34,12 @@ export interface OverlayData {
     theme?: string;
     /** свой акцентный цвет (#rrggbb) для палитры "custom" */
     accent?: string;
+}
+
+export type Layout = "compact" | "big" | "strip";
+
+export function normLayout(layout?: string): Layout {
+    return layout === "big" || layout === "strip" ? layout : "compact";
 }
 
 export interface Theme { label: string; accent: string; second: string; danger: string; }
@@ -88,24 +98,36 @@ export function resolveTheme(theme?: string, accent?: string): Theme {
 }
 
 /** размер одной панели и поля вокруг содержимого окна */
-const PANEL = { compact: { width: 520, height: 176 }, big: { width: 320, height: 470 } };
+const PANEL = { compact: { width: 520, height: 176 }, big: { width: 320, height: 470 }, strip: { width: 460, height: 84 } };
 const PAD = 14, GAP = 8;
 /** высота строки субтитров под панелью */
-const SUBS_HEIGHT = { compact: 74, big: 118 };
+const SUBS_HEIGHT = { compact: 74, big: 118, strip: 60 };
 
 export function clampScale(scale: number) {
     return Math.min(2, Math.max(0.5, Number(scale) || 1));
 }
 
 /** Размер одного окна оверлея: панель и, если включены субтитры, строка под ней. */
-export function overlaySize(layout: "compact" | "big", scale: number, subs = false) {
-    const key = layout === "big" ? "big" : "compact", p = PANEL[key], s = clampScale(scale);
+export function overlaySize(layout: string, scale: number, subs = false) {
+    const key = normLayout(layout), p = PANEL[key], s = clampScale(scale);
     const height = p.height + (subs ? GAP + SUBS_HEIGHT[key] : 0);
     return { width: Math.ceil((p.width + PAD * 2) * s), height: Math.ceil((height + PAD * 2) * s) };
 }
 
 /** Длительность анимации закрытия, мс */
-export const CLOSE_MS = 420;
+export const CLOSE_MS = 640;
+
+/** Иконки кнопок (рисуются цветом текста кнопки). */
+const ICON = {
+    phone: '<svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>',
+    hang: '<svg viewBox="0 0 24 24"><path transform="rotate(135 12 12)" d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>',
+    mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+    micOff: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M3 3l18 18"/></svg>',
+    ears: '<svg viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="5" height="7" rx="1.5"/><rect x="16" y="14" width="5" height="7" rx="1.5"/></svg>',
+    earsOff: '<svg viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="5" height="7" rx="1.5"/><rect x="16" y="14" width="5" height="7" rx="1.5"/><path d="M3 3l18 18"/></svg>',
+    hide: '<svg viewBox="0 0 24 24"><path d="M5 18h14M8 10l4 4 4-4"/></svg>'
+};
+const toggleIcon = (on: string, off: string) => `<span class="when-on">${on}</span><span class="when-off">${off}</span>`;
 
 function esc(s: string) {
     return String(s ?? "").replace(/[&<>"']/g, c => ({
@@ -617,16 +639,19 @@ window.cyberSubsStart = async cfg => {
 export function buildOverlayHtml(d: OverlayData) {
     const out = d.mode === "out";
     const talk = d.mode === "talk";
-    const big = d.layout === "big";
+    const layout = normLayout(d.layout);
+    const clean = d.style === "clean";
+    const demo = !!d.demo;
     const t = resolveTheme(d.theme, d.accent);
     const me = d.view === "me" && d.me ? d.me : null;
-    const avatarHtml = (url: string) => `<div class="ava">
+    const avatarHtml = (url: string) => `<div class="ava-box"><div class="ava">
         <img class="base" src="${esc(url)}" alt="" draggable="false">
         <img class="gr" src="${esc(url)}" alt="" draggable="false">
         <img class="gc" src="${esc(url)}" alt="" draggable="false">
         <img class="slice" src="${esc(url)}" alt="" draggable="false">
         <div class="tint"></div><div class="lines"></div><div class="boot"></div>
-      </div>`;
+      </div></div>`;
+    const verdict = (no: string) => `<div class="verdict"><span class="v-ok">СОЕДИНЕНО</span><span class="v-no">${no}</span></div>`;
     const name = esc(d.name);
     const bars = Array.from({ length: out ? 16 : 22 }, (_, i) =>
         `<i style="animation-delay:${out ? i * 90 - 1500 : -((i * 137) % 900)}ms"></i>`).join("");
@@ -640,7 +665,8 @@ export function buildOverlayHtml(d: OverlayData) {
 <style>
 :root{
   --y:${t.accent}; --c:${t.second}; --r:${t.danger}; --bg:rgba(8,10,14,.93);
-  --y-rgb:${rgbTriplet(t.accent)}; --c-rgb:${rgbTriplet(t.second)}; --on-y:${onColor(t.accent)}; --on-r:${onColor(t.danger)};
+  --y-rgb:${rgbTriplet(t.accent)}; --c-rgb:${rgbTriplet(t.second)}; --r-rgb:${rgbTriplet(t.danger)}; --on-y:${onColor(t.accent)}; --on-r:${onColor(t.danger)};
+  --ca:26px; --cb:22px;
   --font:"Bahnschrift","Segoe UI Semibold","Segoe UI","DejaVu Sans",sans-serif;
 }
 *{box-sizing:border-box;margin:0;padding:0}
@@ -655,15 +681,15 @@ body.dragging .panel,body.dragging button{cursor:grabbing}
 .wrap{position:relative;width:520px;height:176px;filter:drop-shadow(0 0 10px rgb(var(--c-rgb) / .22))}
 .panel{
   position:absolute;inset:0;background:var(--bg);
-  clip-path:polygon(0 0,calc(100% - 26px) 0,100% 26px,100% 100%,22px 100%,0 calc(100% - 22px));
+  clip-path:polygon(0 0,calc(100% - var(--ca)) 0,100% var(--ca),100% 100%,var(--cb) 100%,0 calc(100% - var(--cb)));
   animation:open .55s cubic-bezier(.2,.9,.2,1) both, flick .5s steps(1) both;
 }
 .panel::before{ /* рамка */
   content:"";position:absolute;inset:0;
   background:linear-gradient(90deg,var(--y),var(--c));
-  clip-path:polygon(0 0,calc(100% - 26px) 0,100% 26px,100% 100%,22px 100%,0 calc(100% - 22px),
-    0 0,2px 2px,2px calc(100% - 23px),23px calc(100% - 2px),calc(100% - 2px) calc(100% - 2px),
-    calc(100% - 2px) 27px,calc(100% - 27px) 2px,2px 2px);
+  clip-path:polygon(0 0,calc(100% - var(--ca)) 0,100% var(--ca),100% 100%,var(--cb) 100%,0 calc(100% - var(--cb)),
+    0 0,2px 2px,2px calc(100% - var(--cb) - 1px),calc(var(--cb) + 1px) calc(100% - 2px),calc(100% - 2px) calc(100% - 2px),
+    calc(100% - 2px) calc(var(--ca) + 1px),calc(100% - var(--ca) - 1px) 2px,2px 2px);
   opacity:.9;
 }
 .panel::after{ /* сканлайны */
@@ -680,6 +706,11 @@ body.dragging .panel,body.dragging button{cursor:grabbing}
   animation:content .5s ease-out .28s both}
 
 /* ---------- аватар ---------- */
+.ava-box{position:relative;flex:none}
+.ava-box::before{content:"";position:absolute;inset:0;border:2px solid var(--y);opacity:0;pointer-events:none;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%)}
+.mode-in .ava-box::before{animation:ripple 1.5s ease-out infinite .7s}
+.mode-talk .wrap.speaking .ava-box::before{animation:ripple 1.1s ease-out infinite}
 .ava{position:relative;flex:none;width:112px;height:136px;
   clip-path:polygon(0 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%);
   background:#05070a;outline:1px solid var(--c)}
@@ -718,8 +749,21 @@ button{all:unset;cursor:pointer;display:flex;align-items:center;gap:8px;height:3
   transition:filter .12s, transform .12s}
 button kbd{font:700 11px var(--font);min-width:24px;height:20px;padding:0 5px;display:grid;place-items:center;
   background:rgba(0,0,0,.82)}
-button:hover{filter:brightness(1.25)}
-button:active{transform:translateY(1px)}
+button{position:relative;overflow:hidden}
+button svg{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+button::after{content:"";position:absolute;top:0;bottom:0;left:-60%;width:40%;pointer-events:none;
+  background:linear-gradient(100deg,transparent,rgba(255,255,255,.35),transparent);transform:skewX(-18deg);opacity:0}
+button:hover{filter:brightness(1.2);transform:translateY(-1px)}
+button:hover::after{opacity:1;animation:shine .55s ease-out}
+button:active{transform:translateY(1px);filter:brightness(.95)}
+.when-on{display:contents}
+.when-off{display:none}
+body.s-mute [data-a=mic] .when-on,body.s-deaf [data-a=deaf] .when-on{display:none}
+body.s-mute [data-a=mic] .when-off,body.s-deaf [data-a=deaf] .when-off{display:contents}
+button.ico{width:30px;padding:0;justify-content:center;background:transparent;color:rgb(var(--c-rgb) / .9);
+  outline:1px solid rgb(var(--c-rgb) / .5);outline-offset:-1px}
+body.s-mute .ico[data-a=mic],body.s-deaf .ico[data-a=deaf]{background:rgb(var(--r-rgb) / .2);color:var(--r);outline-color:var(--r)}
+.dec.end{padding:0 14px 0 10px}
 .acc{background:var(--y);color:var(--on-y)}
 .acc kbd{background:var(--on-y)}
 .acc kbd{color:var(--y)}
@@ -736,6 +780,29 @@ button:active{transform:translateY(1px)}
 .big .wave{margin-top:10px;justify-content:space-between}
 .big .btns{gap:8px}
 .big .btns button{flex:1;justify-content:center;padding:0 8px 0 6px;font-size:11px;letter-spacing:.08em;height:32px}
+.big .btns button.ico{flex:none;width:32px;padding:0}
+.big .ava-box{width:100%}
+.big .ava-box::before{clip-path:polygon(0 0,100% 0,100% calc(100% - 24px),calc(100% - 24px) 100%,0 100%)}
+
+/* ---------- полоска: тонкая панель в одну строку ---------- */
+.strip{--ca:16px;--cb:14px}
+.strip .wrap{width:${PANEL.strip.width}px;height:${PANEL.strip.height}px}
+.strip .content{padding:12px 14px 12px 16px;gap:12px;align-items:center}
+.strip .ava{width:56px;height:56px;clip-path:polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%)}
+.strip .ava-box::before{clip-path:polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%)}
+.strip .info{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:12px;align-items:center}
+.strip .label{grid-column:1;grid-row:1;font-size:10px;letter-spacing:.2em;gap:6px}
+.strip .label b{width:6px;height:6px;flex:none}
+.strip .label{white-space:nowrap}
+.strip .name{grid-column:1;grid-row:2;font-size:20px;line-height:24px;margin-top:2px}
+.strip .sub,.strip .wave,.strip .tag,.strip .sweep{display:none}
+.strip .btns{grid-column:2;grid-row:1 / 3;margin:0;gap:6px}
+.strip button{height:32px;padding:0 9px 0 5px}
+.strip button .t{display:none}
+.strip button.ico,.strip .dec.end{width:32px;padding:0;justify-content:center}
+.strip .corner{width:40px;height:4px}
+.strip .subs{width:${PANEL.strip.width}px;height:${SUBS_HEIGHT.strip}px;font-size:15px;line-height:19px}
+.strip .verdict{font-size:14px}
 .big .tag{top:8px}
 
 /* ---------- исходящий вызов ---------- */
@@ -806,16 +873,32 @@ body.out .subs{opacity:0;transition:opacity .12s}
 .wrap.me.muted .label b{background:var(--r);box-shadow:0 0 8px var(--r)}
 .wrap.me.muted .ava .base{filter:grayscale(1) brightness(.55)}
 .wrap.me .on-muted,.wrap.me.muted .on-live{display:none}
-.wrap.me.muted .on-muted{display:inline}
+.wrap.me.muted .on-muted{display:contents}
+.wrap.me:not(.muted) button .on-live{display:contents}
 
-/* ---------- закрытие ---------- */
+/* ---------- закрытие: сначала итог («СОЕДИНЕНО», «ОТКЛОНЁН»), потом панель схлопывается ---------- */
+.verdict{position:absolute;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none;
+  font-size:22px;font-weight:800;letter-spacing:.3em;text-align:center;padding:0 20px}
+.verdict span{display:none}
+body.out.ok .verdict,body.out.no .verdict{display:flex}
+body.out.ok .v-ok{display:block;color:var(--y);text-shadow:0 0 14px rgb(var(--y-rgb) / .7)}
+body.out.no .v-no{display:block;color:var(--r);text-shadow:0 0 14px rgb(var(--r-rgb) / .7)}
+body.out .verdict span{animation:verdict .3s steps(5) .12s both}
 body.out .panel{animation:close ${CLOSE_MS}ms cubic-bezier(.7,0,.8,.2) both}
+body.out.x .panel{animation:closeFast ${CLOSE_MS}ms cubic-bezier(.7,0,.8,.2) both}
 body.out .content{animation:contentOut .16s steps(3) both}
 body.ok .panel::before{background:var(--y)}
 body.no .panel::before{background:var(--r)}
 
 @keyframes open{0%{transform:scaleY(.012) scaleX(0)}45%{transform:scaleY(.012) scaleX(1)}100%{transform:none}}
-@keyframes close{0%{transform:none}55%{transform:scaleY(.012) scaleX(1)}100%{transform:scaleY(.012) scaleX(0)}}
+@keyframes close{0%,48%{transform:none}78%{transform:scaleY(.012) scaleX(1)}100%{transform:scaleY(.012) scaleX(0)}}
+@keyframes closeFast{0%{transform:none}38%{transform:scaleY(.012) scaleX(1)}62%,100%{transform:scaleY(.012) scaleX(0)}}
+@keyframes verdict{0%{opacity:0;transform:translateX(-8px)}40%{opacity:1;transform:translateX(4px)}60%{opacity:.3}100%{opacity:1;transform:none}}
+@keyframes ripple{0%{opacity:.85;transform:scale(1)}100%{opacity:0;transform:scale(1.16)}}
+@keyframes shine{from{left:-60%}to{left:130%}}
+@keyframes openClean{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes closeClean{0%,48%{opacity:1;transform:none}100%{opacity:0;transform:translateY(6px) scale(.96)}}
+@keyframes closeCleanFast{0%{opacity:1;transform:none}55%,100%{opacity:0;transform:translateY(6px) scale(.96)}}
 @keyframes flick{0%{opacity:0}8%{opacity:1}16%{opacity:.25}24%{opacity:1}52%{opacity:.55}60%,100%{opacity:1}}
 @keyframes content{0%{opacity:0;transform:translateX(-14px);filter:blur(3px)}60%{opacity:1}100%{opacity:1;transform:none;filter:none}}
 @keyframes contentOut{to{opacity:0;transform:translateX(10px)}}
@@ -846,10 +929,47 @@ body.no .panel::before{background:var(--r)}
   41%{opacity:.9;transform:translate(-3px,0);clip-path:inset(45% 0 0 0)}
   43%{opacity:.9;transform:translate(3px,0);clip-path:inset(0 0 50% 0)}45%{opacity:0}
   79%{opacity:.9;transform:translate(-2px,0);clip-path:inset(0 0 65% 0)}81%{opacity:0}}
+
+/* ---------- стиль «Чистый»: скруглённые углы, без глитча и сканлайнов ---------- */
+.clean .wrap{filter:drop-shadow(0 10px 22px rgba(0,0,0,.5))}
+.clean .panel{clip-path:none;border-radius:16px;background:rgba(15,17,23,.94);animation:openClean .38s cubic-bezier(.2,.9,.2,1) both}
+.clean .panel::before{clip-path:none;border-radius:16px;padding:1.5px;opacity:.7;
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+.clean .panel::after,.clean .sweep,.clean .corner,.clean .tag{display:none}
+.clean .content{animation:content .4s ease-out .1s both}
+.clean .ava,.clean .ava-box::before{clip-path:none;border-radius:12px}
+.clean .ava{outline:none;overflow:hidden}
+.clean .ava::after{border:2px solid rgb(var(--c-rgb) / .35);border-radius:12px}
+.clean .ava .base{filter:none}
+.clean .ava .gr,.clean .ava .gc,.clean .ava .slice,.clean .ava .lines,.clean .ava .boot,.clean .ava .tint{display:none}
+.clean .name{text-transform:none;letter-spacing:0;text-shadow:none}
+.clean .name::before,.clean .name::after{display:none}
+.clean .label{letter-spacing:.16em}
+.clean .label b{border-radius:50%;animation-name:softBlink}
+.clean button{clip-path:none;border-radius:10px}
+.clean button kbd{border-radius:6px}
+.clean .acc{animation:cleanPulse 1.6s ease-in-out infinite}
+.clean .subs{border-radius:12px;border-left-width:4px}
+.clean .verdict{letter-spacing:.14em}
+.clean.strip .ava,.clean.strip .ava-box::before,.clean.strip .ava::after{border-radius:50%}
+.clean.big .ava,.clean.big .ava-box::before,.clean.big .ava::after{border-radius:14px}
+body.clean.out .panel{animation:closeClean ${CLOSE_MS}ms ease-in both}
+body.clean.out.x .panel{animation:closeCleanFast ${CLOSE_MS}ms ease-in both}
+@keyframes softBlink{50%{opacity:.35}}
+@keyframes cleanPulse{50%{filter:brightness(1.15)}}
+
+/* ---------- предпросмотр в настройках ---------- */
+.demo.mode-talk .wrap.speaking .wave i{animation:wave .9s ease-in-out infinite;opacity:.9}
+
+/* ---------- система просит меньше движения ---------- */
+@media (prefers-reduced-motion: reduce){
+  .ava .gr,.ava .gc,.ava .slice,.ava .lines,.name::before,.name::after,.sweep,.ava-box::before{animation:none!important;opacity:0}
+  .acc,.label b{animation:none!important}
+}
 </style></head>
-<body class="mode-${esc(d.mode)}${big ? " big" : ""}">
+<body class="mode-${esc(d.mode)}${layout === "compact" ? "" : " " + layout}${clean ? " clean" : ""}${demo ? " demo" : ""}">
 ${me ? `<div class="col">
-<div class="wrap me" id="wMe">
+<div class="wrap me${demo ? " speaking" : ""}" id="wMe">
   <div class="panel">
     <div class="corner"></div>
     <div class="tag">HOLO // SELF</div>
@@ -861,15 +981,16 @@ ${me ? `<div class="col">
         <div class="sub">${esc(me.sub)}</div>
         <div class="wave">${bars}</div>
         <div class="btns">
-          <button class="ghost" data-a="mic"><span class="on-live">ВЫКЛЮЧИТЬ МИКРОФОН</span><span class="on-muted">ВКЛЮЧИТЬ МИКРОФОН</span></button>
+          <button class="ghost" data-a="mic" title="Микрофон"><span class="on-live">${ICON.mic}<span class="t">ВЫКЛЮЧИТЬ МИКРОФОН</span></span><span class="on-muted">${ICON.micOff}<span class="t">ВКЛЮЧИТЬ МИКРОФОН</span></span></button>
         </div>
       </div>
     </div>
+    ${verdict("ЗВОНОК ЗАВЕРШЁН")}
   </div>
 </div>
 ${d.subs ? '<div class="subs" id="mine"><div><span class="who"></span><span class="txt"></span></div></div>' : ""}
 </div>` : `<div class="col">
-<div class="wrap" id="wOther">
+<div class="wrap${demo && talk ? " speaking" : ""}" id="wOther">
   <div class="panel">
     <div class="corner"></div>
     <div class="tag">${out ? "HOLO // DIAL" : talk ? "HOLO // LIVE" : "HOLO // LINK"}</div>
@@ -877,18 +998,21 @@ ${d.subs ? '<div class="subs" id="mine"><div><span class="who"></span><span clas
     <div class="content">
       ${avatarHtml(d.avatar)}
       <div class="info">
-        <div class="label"><b></b>${out ? 'ИСХОДЯЩИЙ ВЫЗОВ<span class="dots"><i>.</i><i>.</i><i>.</i></span>' : talk ? '<span class="on-live">НА СВЯЗИ</span><span class="on-gone">ОТКЛЮЧЁН</span><span class="timer" id="timer">00:00</span>' : "ВХОДЯЩИЙ ВЫЗОВ"}</div>
+        <div class="label"><b></b>${out ? 'ИСХОДЯЩИЙ ВЫЗОВ<span class="dots"><i>.</i><i>.</i><i>.</i></span>' : talk ? `<span class="on-live">НА СВЯЗИ</span><span class="on-gone">ОТКЛЮЧЁН</span><span class="timer" id="timer">${demo ? "12:34" : "00:00"}</span>` : "ВХОДЯЩИЙ ВЫЗОВ"}</div>
         <div class="name" id="name" data-t="${name}">${name}</div>
         <div class="sub" id="sub">${esc(d.sub)}</div>
         <div class="wave">${bars}</div>
         <div class="btns">
-          ${talk ? `<button class="dec" data-a="decline" style="padding-left:14px">ЗАВЕРШИТЬ</button>
-          <button class="ghost" data-a="dismiss">СКРЫТЬ</button>` : `
-          ${out ? "" : `<button class="acc" data-a="accept"><kbd>${esc(d.acceptKey)}</kbd>ПРИНЯТЬ</button>`}
-          <button class="dec" data-a="decline"><kbd>${esc(d.declineKey)}</kbd>${out ? "СБРОСИТЬ" : "ОТКЛОНИТЬ"}</button>`}
+          ${talk ? `<button class="dec end" data-a="decline" title="Завершить звонок">${ICON.hang}<span class="t">ЗАВЕРШИТЬ</span></button>
+          <button class="ico" data-a="mic" title="Микрофон: выключить или включить">${toggleIcon(ICON.mic, ICON.micOff)}</button>
+          <button class="ico" data-a="deaf" title="Звук: выключить или включить">${toggleIcon(ICON.ears, ICON.earsOff)}</button>
+          <button class="ico" data-a="dismiss" title="Скрыть панель до конца звонка">${ICON.hide}</button>` : `
+          ${out ? "" : `<button class="acc" data-a="accept" title="Принять (${esc(d.acceptKey)})">${d.acceptKey ? `<kbd>${esc(d.acceptKey)}</kbd>` : ""}${ICON.phone}<span class="t">ПРИНЯТЬ</span></button>`}
+          <button class="dec" data-a="decline" title="${out ? "Сбросить" : "Отклонить"} (${esc(d.declineKey)})">${d.declineKey ? `<kbd>${esc(d.declineKey)}</kbd>` : ""}${ICON.hang}<span class="t">${out ? "СБРОСИТЬ" : "ОТКЛОНИТЬ"}</span></button>`}
         </div>
       </div>
     </div>
+    ${verdict(talk ? "ЗВОНОК ЗАВЕРШЁН" : out ? "ВЫЗОВ СБРОШЕН" : "ВЫЗОВ ОТКЛОНЁН")}
   </div>
 </div>
 ${d.subs ? '<div class="subs" id="subs"><div><span class="who"></span><span class="txt"></span></div></div>' : ""}
@@ -992,8 +1116,10 @@ window.cyberSelfSpeak = on => {
   if (wMe) wMe.classList.toggle("speaking", selfSpeaking && !selfMuted);
   meterSet(meMeter, selfSpeaking && !selfMuted);
 };
-window.cyberSelfMuted = on => {
-  selfMuted = !!on;
+window.cyberSelfMuted = (on, deaf) => {
+  selfMuted = !!on || !!deaf;
+  document.body.classList.toggle("s-mute", selfMuted);
+  document.body.classList.toggle("s-deaf", !!deaf);
   if (wMe) { wMe.classList.toggle("muted", selfMuted); if (selfMuted) { wMe.classList.remove("speaking"); meterSet(meMeter, false); } }
   if (onSelfMuted) onSelfMuted(selfMuted);
 };
