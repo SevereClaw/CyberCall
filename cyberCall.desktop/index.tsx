@@ -111,39 +111,78 @@ const MODE_LABEL: Record<Mode, string> = { in: "Входящий", out: "Исх�
 
 /** Живой предпросмотр панели в настройках: та же разметка, что у оверлея, только без скриптов. */
 function Preview() {
-    const s = settings.use(["theme", "accent", "layout", "style", "acceptKey", "declineKey"]);
+    const s = settings.use(["theme", "accent", "layout", "style", "acceptKey", "declineKey", "captions", "ownCaptions"]);
     const [mode, setMode] = useState<Mode>("in");
+    const [width, setWidth] = useState(0);
+    const [box, setBox] = useState<HTMLDivElement | null>(null);
+
+    // превью подстраивается под ширину окна настроек
+    useEffect(() => {
+        if (!box) return;
+        const ro = new ResizeObserver(() => setWidth(box.clientWidth));
+        ro.observe(box);
+        return () => ro.disconnect();
+    }, [box]);
+
     const me = UserStore.getCurrentUser();
     const layout = normLayout(s.layout as string);
-    const html = buildOverlayHtml({
-        name: (me as any)?.globalName || me?.username || "Jackie",
-        sub: me ? "@" + me.username : "@jackie",
-        avatar: me ? absolute(IconUtils.getUserAvatarURL(me, true, 256)) : FALLBACK_AVATAR,
-        mode, acceptKey: s.acceptKey, declineKey: s.declineKey, layout, scale: 1,
-        style: s.style as string, theme: s.theme as string, accent: s.accent as string, demo: true
-    }).replace(/<script>[\s\S]*?<\/script>/g, "");
-    const size = overlaySize(layout, 1, false);
+    const talk = mode === "talk";
+    const subs = talk && !!s.captions;
+    const mine = talk && !!s.ownCaptions;
+    const myName = (me as any)?.globalName || me?.username || "Ты";
+    const common = {
+        layout, scale: 1, subs, demo: true, acceptKey: s.acceptKey, declineKey: s.declineKey,
+        style: s.style as string, theme: s.theme as string, accent: s.accent as string
+    };
+    const strip = (html: string) => html.replace(/<script>[\s\S]*?<\/script>/g, "");
+    const frames = [strip(buildOverlayHtml({
+        ...common, mode,
+        name: "Jackie", sub: "@jackie",
+        avatar: "https://cdn.discordapp.com/embed/avatars/1.png"
+    }))];
+    if (mine) frames.push(strip(buildOverlayHtml({
+        ...common, mode: "talk", view: "me", name: "", sub: "", avatar: "",
+        me: { name: myName, sub: me ? "@" + me.username : "", avatar: me ? absolute(IconUtils.getUserAvatarURL(me, true, 256)) : FALLBACK_AVATAR }
+    })));
+
+    // как в настоящем звонке: моё окно в крупном виде справа, в остальных — снизу
+    const size = overlaySize(layout, 1, subs);
+    const row = layout === "big";
+    const total = row ? size.width * frames.length : size.width;
+    const zoom = width ? Math.min(1, (width - 12) / total) : 1;
+
     return (
         <div style={{ marginBottom: 8 }}>
-            <div style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap", alignItems: "center" }}>
                 {(Object.keys(MODE_LABEL) as Mode[]).map(m => (
                     <Button key={m} variant={m === mode ? "primary" : "secondary"} onClick={() => setMode(m)}>{MODE_LABEL[m]}</Button>
                 ))}
+                <div style={{ flex: 1 }} />
+                <Button variant="secondary" onClick={() => showTest(mode)}>Открыть настоящий тест</Button>
             </div>
-            <div style={{
-                overflowX: "auto", borderRadius: 8, padding: 6,
+            <div ref={setBox} style={{
+                borderRadius: 8, padding: 6, overflow: "hidden",
                 background: "repeating-conic-gradient(#2b3035 0% 25%, #24282c 0% 50%) 0 0 / 20px 20px"
             }}>
-                <iframe
-                    key={mode + layout + s.style}
-                    sandbox=""
-                    srcDoc={html}
-                    title="CyberCall"
-                    style={{ display: "block", border: 0, width: size.width, height: size.height, maxWidth: "none", background: "transparent" }}
-                />
+                <div style={{ display: "flex", flexDirection: row ? "row" : "column", zoom, width: "max-content" }}>
+                    {frames.map((html, i) => (
+                        <iframe
+                            key={i + mode + layout + s.style + subs}
+                            sandbox=""
+                            srcDoc={html}
+                            title={i ? "Моё окно" : "CyberCall"}
+                            style={{
+                                display: "block", border: 0, width: size.width, height: size.height, maxWidth: "none", background: "transparent",
+                                // окна в звонке слегка заходят друг на друга
+                                margin: i ? (row ? "0 0 0 -20px" : "-20px 0 0") : 0
+                            }}
+                        />
+                    ))}
+                </div>
             </div>
             <div style={{ color: "var(--text-muted)", fontSize: 12, marginTop: 6 }}>
-                Так панель выглядит с текущими настройками. Настоящее окно можно открыть кнопками «Тест» внизу.
+                Так панель выглядит с текущими настройками{mine ? ": справа или снизу — твоё окно" : ""}.
+                {" "}Перетаскивать окна и менять размер (Ctrl + колесо мыши) можно прямо во время звонка.
             </div>
         </div>
     );

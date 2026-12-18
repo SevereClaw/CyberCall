@@ -790,13 +790,14 @@ body.s-mute .ico[data-a=mic],body.s-deaf .ico[data-a=deaf]{background:rgb(var(--
 .strip .content{padding:12px 14px 12px 16px;gap:12px;align-items:center}
 .strip .ava{width:56px;height:56px;clip-path:polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%)}
 .strip .ava-box::before{clip-path:polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%)}
-.strip .info{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:12px;align-items:center}
+.strip .info{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto auto;column-gap:12px;align-items:center}
 .strip .label{grid-column:1;grid-row:1;font-size:10px;letter-spacing:.2em;gap:6px}
 .strip .label b{width:6px;height:6px;flex:none}
 .strip .label{white-space:nowrap}
-.strip .name{grid-column:1;grid-row:2;font-size:20px;line-height:24px;margin-top:2px}
-.strip .sub,.strip .wave,.strip .tag,.strip .sweep{display:none}
-.strip .btns{grid-column:2;grid-row:1 / 3;margin:0;gap:6px}
+.strip .name{grid-column:1;grid-row:2;font-size:19px;line-height:22px;margin-top:1px}
+.strip .wave,.strip .tag,.strip .sweep{display:none}
+.strip .sub{grid-column:1;grid-row:3;font-size:11px;line-height:13px;letter-spacing:.08em}
+.strip .btns{grid-column:2;grid-row:1 / 4;margin:0;gap:6px}
 .strip button{height:32px;padding:0 9px 0 5px}
 .strip button .t{display:none}
 .strip button.ico,.strip .dec.end{width:32px;padding:0;justify-content:center}
@@ -932,7 +933,9 @@ body.no .panel::before{background:var(--r)}
 
 /* ---------- стиль «Чистый»: скруглённые углы, без глитча и сканлайнов ---------- */
 .clean .wrap{filter:drop-shadow(0 10px 22px rgba(0,0,0,.5))}
-.clean .panel{clip-path:none;border-radius:16px;background:rgba(15,17,23,.94);animation:openClean .38s cubic-bezier(.2,.9,.2,1) both}
+.clean .panel{clip-path:none;border-radius:16px;
+  background:radial-gradient(120% 140% at 0% 0%,rgb(var(--c-rgb) / .13),transparent 55%),
+    radial-gradient(90% 120% at 100% 100%,rgb(var(--y-rgb) / .08),transparent 60%),rgba(15,17,23,.94);animation:openClean .38s cubic-bezier(.2,.9,.2,1) both}
 .clean .panel::before{clip-path:none;border-radius:16px;padding:1.5px;opacity:.7;
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
 .clean .panel::after,.clean .sweep,.clean .corner,.clean .tag{display:none}
@@ -949,6 +952,11 @@ body.no .panel::before{background:var(--r)}
 .clean button{clip-path:none;border-radius:10px}
 .clean button kbd{border-radius:6px}
 .clean .acc{animation:cleanPulse 1.6s ease-in-out infinite}
+.clean .wave i{border-radius:2px}
+.clean button.ico{background:rgb(var(--c-rgb) / .1);outline-color:rgb(var(--c-rgb) / .3)}
+.clean button.ico:hover{background:rgb(var(--c-rgb) / .18)}
+.clean .sub{letter-spacing:.04em}
+.clean .name{font-weight:700}
 .clean .subs{border-radius:12px;border-left-width:4px}
 .clean .verdict{letter-spacing:.14em}
 .clean.strip .ava,.clean.strip .ava-box::before,.clean.strip .ava::after{border-radius:50%}
@@ -988,7 +996,7 @@ ${me ? `<div class="col">
     ${verdict("ЗВОНОК ЗАВЕРШЁН")}
   </div>
 </div>
-${d.subs ? '<div class="subs" id="mine"><div><span class="who"></span><span class="txt"></span></div></div>' : ""}
+${d.subs ? `<div class="subs${demo ? " on" : ""}" id="mine"><div><span class="who">${demo ? esc(me.name) : ""}</span><span class="txt">${demo ? "Да, всё отлично слышно" : ""}</span></div></div>` : ""}
 </div>` : `<div class="col">
 <div class="wrap${demo && talk ? " speaking" : ""}" id="wOther">
   <div class="panel">
@@ -1015,7 +1023,7 @@ ${d.subs ? '<div class="subs" id="mine"><div><span class="who"></span><span clas
     ${verdict(talk ? "ЗВОНОК ЗАВЕРШЁН" : out ? "ВЫЗОВ СБРОШЕН" : "ВЫЗОВ ОТКЛОНЁН")}
   </div>
 </div>
-${d.subs ? '<div class="subs" id="subs"><div><span class="who"></span><span class="txt"></span></div></div>' : ""}
+${d.subs ? `<div class="subs${demo ? " on" : ""}" id="subs"><div><span class="who">${demo ? name : ""}</span><span class="txt">${demo ? "Привет! Слышно меня нормально?" : ""}</span></div></div>` : ""}
 </div>`}
 <script>
 // Клик по кнопке передаётся в главный процесс через заголовок окна.
